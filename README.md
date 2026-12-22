@@ -42,6 +42,8 @@
 
 首次使用不需要登录游戏官网，也不需要手动导入存档、配对设备或截图。
 
+设置页还提供「插件更新」：点「检查更新」会查询本仓库的 GitHub Releases；只有作者发布了带 GitHub SHA-256 校验值的 `.tgz` 资源且版本更新时，才会显示「下载并更新」。安装前会再次校验下载包的哈希与大小，并交给 DSH 官方插件管理器安装；安装完成可能需要完全退出并重开 DSH。没有 Release、网络失败或校验不通过时不会改动当前插件。
+
 ## 使用前请知道
 
 ### 已知限制
@@ -145,6 +147,8 @@ Requirements: DSH (development tested around 0.3.0-rc.4), Windows, Microsoft Edg
 4. Adjust **模型工作自主度** and privacy toggles in settings; keeping the default least-permission choices is fine.
 
 No game-site login, manual save import, device pairing, or screenshots are required.
+
+The settings page also includes **Plugin update**: “Check for updates” queries this repository's GitHub Releases. An install button appears only when a newer `.tgz` asset is published with a GitHub SHA-256 digest. The download is verified again for digest and size before DSH's official plugin manager installs it. A full DSH restart may be needed. No release, network failure, or digest mismatch leaves the current plugin untouched.
 
 ## Please know before using
 

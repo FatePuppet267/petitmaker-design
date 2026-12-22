@@ -350,6 +350,11 @@ window.__ModuleLoader__.load({
         const [maintenanceBusy, setMaintenanceBusy] = useState(false);
         const [quarantine, setQuarantine] = useState([]);
         const [restoreBusy, setRestoreBusy] = useState(null);
+        const [purgeTarget, setPurgeTarget] = useState(null);
+        const [purgeDraft, setPurgeDraft] = useState('');
+        const [pluginUpdate, setPluginUpdate] = useState(null);
+        const [pluginUpdateNotice, setPluginUpdateNotice] = useState(null);
+        const [pluginUpdateBusy, setPluginUpdateBusy] = useState(false);
         const [aspectDefs, setAspectDefs] = useState([]);
         const [aspectBusy, setAspectBusy] = useState(false);
         const [itemsLoading, setItemsLoading] = useState(false);
@@ -473,14 +478,19 @@ window.__ModuleLoader__.load({
           if (maintenanceBusy) return; setMaintenanceBusy(true); setError(null);
           try { const response = await fetch(api('storage-quarantine'), { method: 'POST', credentials: 'same-origin', cache: 'no-store', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'quarantine-safe', confirmed: true }) }); const body = await response.json().catch(() => null); if (!response.ok || !body?.ok) throw new Error(body?.error || '移入回收站失败'); setQuarantine(body.quarantine || []); setMaintenance(body.maintenance || null); setNotice(`已由你的确认将 ${body.moved} 个可重建缓存移入回收站，未永久删除；可在下方校验并恢复。`); } catch (err) { setError(String(err?.message || err)); } finally { setMaintenanceBusy(false); }
         }
-        async function purgeQuarantined(batchId) {
+        async function purgeQuarantined(batchId, typed) {
           if (restoreBusy) return; const ageMs = Date.now() - Date.parse((quarantine.find((q) => q.batchId === batchId) || {}).createdAt || '');
           if (fileLifecycleLevel !== 'manual') { setError('本地文件维护能力已关闭；不能永久删除，已有回收站仍可校验恢复。'); return; }
           if (!(ageMs >= 30 * 86400000)) { setError('冷却期尚未满30天，不能永久删除。'); return; }
-          if (!window.confirm('警告：永久删除该回收站批次后不可恢复。文件已完成哈希校验且冷却已满。确定继续吗？')) return;
-          const typed = window.prompt('请输入完整批次ID以确认永久删除（不会影响其他批次或原件）：'); if (typed !== batchId) { setNotice('批次ID不一致，已取消，未删除任何文件。'); return; }
+          if (typed !== batchId) { setNotice('批次ID不一致，已取消，未删除任何文件。'); return; }
           setRestoreBusy('purge:' + batchId); setError(null);
-          try { const response = await fetch(api('storage-quarantine'), { method: 'POST', credentials: 'same-origin', cache: 'no-store', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'purge', batchId, confirmBatchId: batchId, confirmed: true }) }); const body = await response.json().catch(() => null); if (!response.ok || !body?.ok) throw new Error(body?.error || '永久删除失败'); setQuarantine(body.quarantine || []); setNotice(`已永久删除该回收站批次的 ${body.purgedFiles} 个文件，释放 ${(body.purgedBytes / 1048576).toFixed(2)} MB。未触碰其他批次或受保护数据。`); } catch (err) { setError(String(err?.message || err)); } finally { setRestoreBusy(null); }
+          try {
+            const response = await fetch(api('storage-quarantine'), { method: 'POST', credentials: 'same-origin', cache: 'no-store', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'purge', batchId, confirmBatchId: batchId, confirmed: true }) });
+            const body = await response.json().catch(() => null); if (!response.ok || !body?.ok) throw new Error(body?.error || '永久删除失败');
+            setQuarantine(Array.isArray(body.quarantine) ? body.quarantine : []); setPurgeTarget(null); setPurgeDraft('');
+            setNotice(`已永久删除该回收站批次的 ${body.purgedFiles ?? 0} 个文件，释放 ${((body.purgedBytes || 0) / 1048576).toFixed(2)} MB。未触碰其他批次或受保护数据。`);
+          } catch (err) { setError(String(err?.message || err)); }
+          finally { setRestoreBusy(null); }
         }
         async function restoreQuarantined(batchId) {
           if (restoreBusy) return; setRestoreBusy(batchId); setError(null);
@@ -529,10 +539,63 @@ window.__ModuleLoader__.load({
         async function saveAutonomyLevel(level) { return saveCapabilitySetting('creationAutonomy', level, autonomyLevel, setAutonomyLevel, (l) => l === 'guided' ? '已保存为按步骤协作（默认）。你仍掌握底图、地形许可、范围、方案确认、验收与保存。' : l === 'assisted' ? '已保存为给我推荐。模型可建议底图/范围/地形，但必须你确认才开工。' : '已保存为委托完成（实验性）。后续任务需你明确允许才按此档执行；不会自动保存。'); }
         async function saveCrossSessionLevel(level) { return saveCapabilitySetting('crossSessionTaskMemory', level, crossSessionLevel, setCrossSessionLevel, '已保存。跨会话交接只读按需派生，不自动切换项目。'); }
         async function saveMemoryLevel(level) { return saveCapabilitySetting('experienceMemory', level, memoryLevel, setMemoryLevel, '已保存。经验记忆独立于参考库；关闭不删除已有卡片。'); }
+        function applyExperienceResult(body) { setData((current) => current ? { ...current, experience: body.experience, ...(body.capabilities ? { capabilities: body.capabilities } : {}) } : current); }
+        async function actExperience(id, action) {
+          if (experienceBusy) return;
+          setExperienceBusy(id); setExperienceNotice(null);
+          try {
+            const response = await fetch(api('experience-cards'), { method: 'POST', credentials: 'same-origin', cache: 'no-store', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id, action, ...(action === 'delete' ? { confirmed: true } : {}) }) });
+            const body = await response.json().catch(() => null); if (!response.ok || !body?.ok) throw new Error(body?.error || `操作失败（HTTP ${response.status}）`);
+            applyExperienceResult(body);
+            if (action === 'delete') { setExperienceDeleteConfirm(null); setExperienceNotice('已永久删除这张已停用的设计心得，不能恢复。'); }
+            else if (action === 'confirm') setExperienceNotice('已确认生效。以后相关设计任务中，这张设计心得才可能被参考。');
+            else if (action === 'disable') setExperienceNotice('已停用。这张卡不会提供给模型，之后可再次确认或永久删除。');
+            else setExperienceNotice('已记录变更。');
+          } catch (err) { setExperienceNotice(String(err?.message || err)); }
+          finally { setExperienceBusy(null); }
+        }
+        async function createExperienceCandidate() {
+          if (experienceCreating) return; setExperienceCreating(true); setExperienceNotice(null);
+          try {
+            const response = await fetch(api('experience-cards'), { method: 'POST', credentials: 'same-origin', cache: 'no-store', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'propose', statement: experienceDraftStatement, scope: experienceDraftScope }) });
+            const body = await response.json().catch(() => null); if (!response.ok || !body?.ok) throw new Error(body?.error || `保存失败（HTTP ${response.status}）`);
+            applyExperienceResult(body); setExperienceDraftStatement(''); setExperienceDraftScope('');
+            setExperienceNotice(body.duplicate === true ? '已有相同或相近的候选，已保留原来的卡片；未自动生效。' : '已保存为候选卡，但还没有生效。请在下方核对后点“确认生效”。');
+          } catch (err) { setExperienceNotice(String(err?.message || err)); }
+          finally { setExperienceCreating(false); }
+        }
+        function beginExperienceEdit(card) { setExperienceEditingId(card.id); setExperienceEditStatement(card.statement || ''); setExperienceEditScope(card.scope || ''); setExperienceNotice(null); }
+        function cancelExperienceEdit() { setExperienceEditingId(null); setExperienceEditStatement(''); setExperienceEditScope(''); }
+        async function saveExperienceEdit(id) {
+          if (experienceSavingEdit) return; setExperienceSavingEdit(true); setExperienceNotice(null);
+          try {
+            const response = await fetch(api('experience-cards'), { method: 'POST', credentials: 'same-origin', cache: 'no-store', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'edit', id, statement: experienceEditStatement, scope: experienceEditScope }) });
+            const body = await response.json().catch(() => null); if (!response.ok || !body?.ok) throw new Error(body?.error || `保存失败（HTTP ${response.status}）`);
+            applyExperienceResult(body); cancelExperienceEdit(); setExperienceNotice('修改已保存为候选；仍需你点“确认生效”后才会用于以后设计。');
+          } catch (err) { setExperienceNotice(String(err?.message || err)); }
+          finally { setExperienceSavingEdit(false); }
+        }
         async function saveProfileAspectLevel(level) { return saveCapabilitySetting('profileAspectCompletion', level, profileAspectLevel, setProfileAspectLevel, '已保存。关闭只停止后续画像/观察草稿/自定义方面/补完操作，不删除已有数据，也不影响基础方面审批。'); }
         async function saveCandidateReviewLevel(level) { return saveCapabilitySetting('candidateReview', level, candidateReviewLevel, setCandidateReviewLevel, '已保存。候选审阅关闭时不会把隐藏/未认可素材作为候选发给模型；开启后也仅在你明确要求或同意时最多看3条候选。'); }
         async function saveFileLifecycleLevel(level) { return saveCapabilitySetting('fileLifecycle', level, fileLifecycleLevel, setFileLifecycleLevel, '已保存。关闭时停止新维护扫描/移入回收站/永久删除，已有回收站仍可校验恢复；开启也只在你明确点击确认后才执行，不自动清理。', { after: () => readSettings(false) }); }
 
+        async function checkPluginUpdate() {
+          if (pluginUpdateBusy) return; setPluginUpdateBusy(true); setPluginUpdateNotice(null);
+          try {
+            const response = await fetch(api('plugin-update'), { credentials: 'same-origin', cache: 'no-store' }); const body = await response.json().catch(() => null); if (!response.ok || !body?.ok) throw new Error(body?.message || body?.error || '检查更新失败');
+            setPluginUpdate(body);
+            setPluginUpdateNotice(body.latestVersion ? (body.updateAvailable ? `发现新版本 ${body.latestVersion}（当前 ${body.currentVersion}）。` : `当前已是最新版本 ${body.currentVersion}。`) : (body.message || '暂时没有可更新版本。'));
+          } catch (err) { setPluginUpdateNotice(`无法检查更新：${String(err?.message || err)}`); }
+          finally { setPluginUpdateBusy(false); }
+        }
+        async function installPluginUpdate() {
+          if (pluginUpdateBusy || !pluginUpdate?.updateAvailable) return; setPluginUpdateBusy(true); setPluginUpdateNotice(null);
+          try {
+            const response = await fetch(api('plugin-update'), { method: 'POST', credentials: 'same-origin', cache: 'no-store', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'install', confirmed: true }) }); const body = await response.json().catch(() => null); if (!response.ok || !body?.ok) throw new Error(body?.message || body?.error || '更新失败');
+            setPluginUpdate((prev) => prev ? { ...prev, updateAvailable: false, currentVersion: body.version || prev.latestVersion } : prev); setPluginUpdateNotice(body.message || `已安装 ${body.version}；请重启 DSH 生效。`);
+          } catch (err) { setPluginUpdateNotice(`更新未完成：${String(err?.message || err)}。请检查插件管理结果，或手动下载 Release。`); }
+          finally { setPluginUpdateBusy(false); }
+        }
         async function mutateItem(id, path, payload, message) {
           setBusyId(id); setManageError(null); setManageNotice(null);
           try {
@@ -822,7 +885,7 @@ window.__ModuleLoader__.load({
           quarantine.length ? h('div', { 'data-storage-quarantine': true, style: { ...card } },
             h('div', { style: { fontSize: 14, fontWeight: 650, marginBottom: 6 } }, `回收站 · ${quarantine.length} 个批次可恢复`),
             h('div', { style: muted }, '文件只在 .trash 中等待，尚未永久删除。恢复前会核对哈希与字节；若原位置已有新文件则拒绝覆盖。维护能力关闭时恢复入口仍可用；开启 manual 后满30天冷却才显示永久删除。'),
-            quarantine.map((q) => { const ageMs = Date.now() - Date.parse(q.createdAt || ''); const cooled = ageMs >= 30 * 86400000; return h('div', { key: q.batchId, style: { ...muted, marginTop: 8, fontSize: 12 } }, `${q.createdAt} · ${q.entries.length} 文件 · ${(q.totalBytes / 1048576).toFixed(2)} MB · ${q.reason || ''} · ${fileLifecycleLevel !== 'manual' ? '维护能力关闭中（仍可校验恢复）' : cooled ? '冷却期已满30天' : '冷却中（需满30天），永久删除尚不可用'} `, h('button', { type: 'button', disabled: !!restoreBusy, onClick: () => restoreQuarantined(q.batchId), style: { ...buttonStyle, padding: '3px 9px', fontSize: 11.5, marginLeft: 5 } }, restoreBusy === q.batchId ? '恢复中…' : '校验并恢复'), (cooled && fileLifecycleLevel === 'manual') ? h('button', { type: 'button', disabled: !!restoreBusy, onClick: () => purgeQuarantined(q.batchId), style: { ...buttonStyle, padding: '3px 9px', fontSize: 11.5, marginLeft: 5, background: 'transparent' } }, restoreBusy === 'purge:' + q.batchId ? '删除中…' : '永久删除…') : null); })) : null,
+            quarantine.map((q) => { const ageMs = Date.now() - Date.parse(q.createdAt || ''); const cooled = ageMs >= 30 * 86400000; return h('div', { key: q.batchId, style: { ...muted, marginTop: 8, fontSize: 12 } }, `${q.createdAt} · ${q.entries.length} 文件 · ${(q.totalBytes / 1048576).toFixed(2)} MB · ${q.reason || ''} · ${fileLifecycleLevel !== 'manual' ? '维护能力关闭中（仍可校验恢复）' : cooled ? '冷却期已满30天' : '冷却中（需满30天），永久删除尚不可用'} `, h('button', { type: 'button', disabled: !!restoreBusy, onClick: () => restoreQuarantined(q.batchId), style: { ...buttonStyle, padding: '3px 9px', fontSize: 11.5, marginLeft: 5 } }, restoreBusy === q.batchId ? '恢复中…' : '校验并恢复'), (cooled && fileLifecycleLevel === 'manual') ? h('button', { type: 'button', disabled: !!restoreBusy, onClick: () => { setPurgeTarget(purgeTarget === q.batchId ? null : q.batchId); setPurgeDraft(''); setNotice(null); setError(null); }, style: { ...buttonStyle, padding: '3px 9px', fontSize: 11.5, marginLeft: 5, background: 'transparent' } }, restoreBusy === 'purge:' + q.batchId ? '删除中…' : '永久删除…') : null, purgeTarget === q.batchId ? h('div', { 'data-purge-confirm': true, style: { ...muted, marginTop: 6, padding: '7px 9px', border: '1px solid rgba(210,80,80,.45)', borderRadius: 8, lineHeight: 1.7 } }, '警告：永久删除后不可恢复。请完整输入下面的批次 ID 以确认：', h('code', { style: { userSelect: 'text', display: 'inline-block', margin: '0 4px' } }, q.batchId), h('input', { type: 'text', value: purgeDraft, disabled: !!restoreBusy, 'aria-label': '输入完整批次ID确认永久删除', placeholder: '在这里粘贴或输入完整批次ID', onChange: (e) => setPurgeDraft(e.target.value), style: { ...buttonStyle, display: 'block', width: '100%', maxWidth: 520, boxSizing: 'border-box', padding: '5px 8px', marginTop: 4, fontFamily: 'monospace', fontWeight: 400 } }), h('button', { type: 'button', disabled: !!restoreBusy || purgeDraft !== q.batchId, onClick: () => purgeQuarantined(q.batchId, purgeDraft), style: { ...buttonStyle, padding: '3px 9px', fontSize: 11.5, marginTop: 5, marginRight: 6, background: 'rgba(210,80,80,.16)', opacity: (!!restoreBusy || purgeDraft !== q.batchId) ? 0.5 : 1 } }, restoreBusy === 'purge:' + q.batchId ? '删除中…' : '确认永久删除（不可恢复）'), h('button', { type: 'button', disabled: !!restoreBusy, onClick: () => { setPurgeTarget(null); setPurgeDraft(''); }, style: { ...buttonStyle, padding: '3px 9px', fontSize: 11.5, marginTop: 5, background: 'transparent' } }, '取消')) : null); })) : null,
           fileLifecycleLevel === 'manual' && maintenance && maintenance.due ? h('div', { 'data-storage-maintenance': true, role: 'status', style: { ...card } },
             h('div', { style: { fontSize: 14, fontWeight: 650, marginBottom: 6 } }, '可以清理的缓存（只读提示）'),
             h('div', { style: muted }, `发现了 ${maintenance.candidateFiles} 个可以重新生成的缓存或临时文件，约 ${(maintenance.candidateBytes / 1048576).toFixed(1)} MB。我们不会自动处理；只有你点击确认后，才会把这些文件移到可恢复的回收站。要永久删除，仍要等满30天并再次确认。忽略提醒不算同意。`),
@@ -919,6 +982,14 @@ window.__ModuleLoader__.load({
                 h('button', { type: 'button', disabled: aspectBusy, style: { ...buttonStyle, padding: '4px 9px', fontSize: 12 }, onClick: () => { const alias = window.prompt('高级维护：输入内部精确别名ID（camelCase、下划线或连字符）。普通用户请用左侧“添加自然叫法”：', ''); if (alias && alias.trim()) manageAspect(d.id, 'addAlias', { alias: alias.trim() }); } }, '高级：添加内部别名…'),
                 (d.aliases || []).length ? h('button', { type: 'button', disabled: aspectBusy, style: { ...buttonStyle, padding: '4px 9px', fontSize: 12 }, onClick: () => { const alias = window.prompt('要移除哪个别名？请输入完整别名ID：', d.aliases[0]); if (alias && alias.trim()) manageAspect(d.id, 'removeAlias', { alias: alias.trim() }); } }, '移除内部别名…') : null,
                 h('button', { type: 'button', disabled: aspectBusy, style: { ...buttonStyle, padding: '4px 9px', fontSize: 12 }, onClick: () => manageAspect(d.id, d.status === 'disabled' ? 'enable' : 'disable') }, d.status === 'disabled' ? '重新启用' : '停用（仅阻止新审批）'))))) : null,
+          h('div', { 'data-plugin-update': true, style: { ...card, marginTop: 12 } },
+            h('div', { style: { fontSize: 14, fontWeight: 650, marginBottom: 6 } }, '插件更新'),
+            h('div', { style: muted }, '从官方 GitHub Releases 检查并下载本插件的新版本。只有你点击“下载并更新”后才会改动插件；更新包必须通过 GitHub 声明的 SHA-256 校验才会安装。更新可能让 DSH 需要重启。'),
+            h('div', { style: { display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 9 } },
+              h('button', { type: 'button', disabled: pluginUpdateBusy, onClick: checkPluginUpdate, style: { ...buttonStyle, padding: '4px 10px', fontSize: 12, opacity: pluginUpdateBusy ? 0.55 : 1 } }, pluginUpdateBusy ? '处理中…' : '检查更新'),
+              pluginUpdate?.updateAvailable ? h('button', { type: 'button', disabled: pluginUpdateBusy, onClick: installPluginUpdate, style: { ...buttonStyle, padding: '4px 10px', fontSize: 12, opacity: pluginUpdateBusy ? 0.55 : 1 } }, `下载并更新到 ${pluginUpdate.latestVersion}`) : null),
+            pluginUpdate?.releaseUrl ? h('div', { style: { ...muted, marginTop: 6, fontSize: 11.5 } }, '发布页：', pluginUpdate.releaseUrl) : null,
+            pluginUpdateNotice ? h('div', { role: 'status', 'data-plugin-update-notice': true, style: { ...muted, marginTop: 6, fontSize: 12, lineHeight: 1.6 } }, pluginUpdateNotice) : null),
           library && library.enabled && library.initialized ? renderManagement() : null,
           imagePreview ? h('div', { role: 'dialog', 'aria-modal': true, 'aria-label': '查看参考大图', onClick: () => setImagePreview(null), style: { position: 'fixed', inset: 0, zIndex: 10000, background: 'rgba(0,0,0,.72)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 24 } },
             h('div', { onClick: (e) => e.stopPropagation(), style: { maxWidth: '94vw', maxHeight: '94vh', overflow: 'auto', background: palette.surface, color: 'inherit', borderRadius: 12, padding: 12, boxShadow: '0 12px 50px rgba(0,0,0,.4)' } },
@@ -941,11 +1012,25 @@ window.__ModuleLoader__.load({
           name: 'conversation.input.dock', id: 'petitmaker-worker-evidence-gallery', order: 16,
         }, EvidenceGallery));
         const ReferenceSettings = makeReferenceSettings();
+        class SettingsErrorBoundary extends React.Component {
+          constructor(props) { super(props); this.state = { error: null }; }
+          static getDerivedStateFromError(error) { return { error }; }
+          componentDidCatch(error, info) { try { console.error('[petitmaker-design] settings render error', error, info); } catch { /* diagnostics must not throw */ } }
+          render() {
+            if (this.state.error) return h('section', { 'data-settings-render-error': true, 'aria-label': '谷地设计师设置暂时无法显示', style: { maxWidth: 760, padding: '12px 0', color: 'inherit' } },
+              h('h2', { style: { fontSize: 18, margin: '0 0 8px' } }, '谷地设计师设置暂时无法显示'),
+              h('div', { style: { fontSize: 13, lineHeight: 1.7 } }, '设置面板刚刚遇到一个显示错误。其他插件设置、地图、项目和参考素材没有被删除。请先点“重试显示”；若仍然失败，请完全退出并重新打开 DSH。'),
+              h('button', { type: 'button', onClick: () => this.setState({ error: null }), style: { marginTop: 10, padding: '6px 12px', borderRadius: 8, border: '1px solid rgba(127,127,127,.4)', background: 'rgba(127,127,127,.12)', color: 'inherit', cursor: 'pointer' } }, '重试显示'),
+              h('details', { style: { marginTop: 10, fontSize: 12, opacity: .8 } }, h('summary', {}, '查看错误信息（反馈问题时请提供）'), h('pre', { style: { whiteSpace: 'pre-wrap', wordBreak: 'break-word', userSelect: 'text' } }, String(this.state.error?.stack || this.state.error?.message || this.state.error))));
+            return this.props.children;
+          }
+        }
+        const SafeReferenceSettings = (props) => h(SettingsErrorBoundary, null, h(ReferenceSettings, props));
         ctx.slots.inject('settings.section', function* () {
           yield ctx.slots.register({
             name: 'settings.section', id: 'petitmaker-reference-library', order: 40,
             label: () => '谷地设计师',
-          }, ReferenceSettings);
+          }, SafeReferenceSettings);
         });
       },
     };

@@ -22,6 +22,7 @@ import { verifyUserAcceptanceQuote, latestExplicitUserMessageText, normalizeAcce
 import { readRuntimePaths, publishRuntimePaths } from './lib/runtime-paths.mjs';
 import { validateFurniturePreferences, applyFurniturePreferences, buildFurnitureTaxonomy, furniturePreferenceSummary, isFurniturePreferenceEmpty, computeHardExcludedIds } from './lib/furniture-preferences.mjs';
 import { registerReferenceRoutes } from './lib/reference-routes.mjs';
+import { registerPluginUpdateRoutes } from './lib/plugin-update-routes.mjs';
 import { CatalogUpdateService } from './lib/catalog-update.mjs';
 import { CATALOG } from './engine/kit.mjs';
 
@@ -137,6 +138,14 @@ const referenceExperience = new ReferenceExperienceStore({ file: path.join(refer
       get dataDir() { return readRuntimePaths(referenceSettingsDir)?.dataDir || dataDir; },
       get referenceRoot() { try { return readRuntimePaths(referenceSettingsDir)?.referenceRoot || referenceStore.resolve().path; } catch { return null; } },
     } }), 'petitmaker-design.referenceRoutes');
+    let pluginMeta = {}; try { pluginMeta = JSON.parse(fs.readFileSync(new URL('./package.json', import.meta.url), 'utf8')); } catch { /* optional update metadata */ }
+    ctx.effect(() => registerPluginUpdateRoutes(ctx.webServer, {
+      getPluginManager: () => ctx.get?.('pluginManager'),
+      currentVersion: pluginMeta.version || '0.0.0',
+      repo: pluginMeta.repository?.url || 'https://github.com/FatePuppet267/petitmaker-design.git',
+      pluginName: pluginMeta.name || '@local/petitmaker-design',
+      dataDir,
+    }), 'petitmaker-design.pluginUpdateRoutes');
     return;
   }
   const libraryDir = path.resolve(config.libraryDir || path.join(dataDir, 'library'));
