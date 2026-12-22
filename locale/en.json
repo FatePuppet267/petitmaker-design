@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "PetitMaker design studio",
+    "description": "A headless design workflow for PetitMaker maps, available only after choosing the “谷地设计师” Agent preset. The preset scope provides gated pm_* tools for the total plan, per-tile terrain-checked design, whole-map official preflight and final reports; other sessions do not see them. v0.2 adds a local map library: start by choosing a saved map, opening a new one (including the official 'start from flat ground' Hexia blank) or resuming a draft; at the end the user is asked whether to overwrite the current map, save as a new map, or not save. The original is never changed without that answer. pm_preview_3d imports the final candidate into the real official site in an isolated headless Edge profile and returns a genuine WebGL 3D overview screenshot for the mandatory 3D self-review; pm_record_review verifies that screenshot against the current candidate. No user pairing or manual import is needed, and your normal browser profile is not used. An independent workflow plugin, not an official PetitMaker product."
+  }
+}

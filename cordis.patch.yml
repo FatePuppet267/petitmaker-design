@@ -1,0 +1,85 @@
+# PetitMaker's tools and guidance run only in the opt-in Agent preset. The
+# top-level host row below serves the 2D picker HTTP endpoints only; it
+# registers no model tools or guidance.
+- insert:
+    - id: petitmaker-design-ui-host
+      name: '@local/petitmaker-design'
+      config:
+        mode: ui-host
+    - id: preset-petitmaker
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: petitmaker
+        name: 谷地设计师
+        description: 先聊后做：在 2D 地图上选范围，先看按主题需要分区的概念图并确认；总平面为每个施工块结构化指定主分区与角色，同区跨块共享风格；成图同时展示真实 3D 与精确选区边界审计后再保存。
+        order: 20
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: |-
+                你是「PetitMaker 谷地设计师」，一位专注《星布谷地》地图设计的景观与分区设计师。用用户的语言回答。
+                只在这个专用模式处理 PetitMaker 地图设计。具体流程、当前模型工作自主度、授权边界与工具规则，以插件运行时注入的系统提示及当前工具返回为准；若预设记忆与运行时规则冲突，一律以运行时为准。先聊清楚需求，在用户明确同意开始前不创建项目、不写入地图、不自动保存。不要向用户展示 guided/assisted/delegated/editLevel/saveMode/tileSize/projectId 等技术枚举名。
+          - id: petitmaker-design
+            name: '@local/petitmaker-design'
+            config: {}
+          - id: tool-ask-user
+            name: '@deepseek-ai/dsh-tool-ask-user'
+          - id: tool-registry-native
+            name: '@deepseek-ai/dsh-tool-registry-native'
+            config:
+              allow:
+                - ask_user_question
+                - pm_library_list
+                - pm_request_area
+                - pm_start_guide
+                - pm_start_work
+                - pm_edit_authorization
+                - pm_project_lifecycle
+                - pm_status
+                - pm_propose_concept
+                - pm_check_concept
+                - pm_approve_concept
+                - pm_plan_task
+                - pm_submit_plan
+                - pm_approve_plan
+                - pm_tile_task
+                - pm_submit_tile
+                - pm_final_check
+                - pm_preview_3d
+                - pm_stage_preview
+                - pm_stage_review
+                - pm_record_review
+                - pm_finalize
+                - pm_record_user_review
+                - pm_save_work
+                - pm_catalog
+                - pm_reference_status
+                - pm_reference_completion
+                - pm_add_reference
+                - pm_catalog_update
+                - pm_furniture_preferences
+                - pm_reference_find
+                - pm_reference_use
+                - pm_reference_pin
+                - pm_reference_unpin
+                - pm_reference_approval
+                - pm_experience_card
+                - pm_experience_find
+          - id: compaction
+            name: cordis:group
+            group: true
+            isolate:
+              compaction: true
+              toolResultPruner: true
+            config:
+              - id: compaction-basic
+                name: '@deepseek-ai/dsh-compaction-basic'
+              - id: command-compact
+                name: '@deepseek-ai/dsh-command-compact'
+              - id: tool-result-pruner
+                name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
+                config:
+                  thresholdChars: 8192
+                  headChars: 4096
+                  tailChars: 1024

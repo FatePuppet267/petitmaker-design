@@ -1,0 +1,17 @@
+PetitMaker 谷地设计师 / PetitMaker Garden Designer
+Copyright 2026 PetitMaker plugin contributors
+
+Original plugin code in this repository is licensed under the Apache License,
+Version 2.0. See LICENSE.
+
+This repository also contains or references separately licensed third-party
+material. Those files are not relicensed by the Apache-2.0 grant above:
+
+- Upstream PetitMaker engine data / compatibility snapshots: see
+  licenses/PetitMaker-NOTICE.txt and licenses/PetitMaker-LICENSE.txt.
+- Starter Pack blueprints and preview images: see starter-pack/NOTICE.md and
+  licenses/STARTER-PACK-AUTHORIZATION-SUMMARY.md.
+
+Names, logos, artwork, and other third-party marks remain with their owners.
+This is an independent community project, not an official PetitMaker, DSH, or
+game release or endorsement.

@@ -1,0 +1,19 @@
+# Dependencies and package archives
+node_modules/
+*.tgz
+
+# Local runtime data and credentials
+.env
+.env.*
+*.log
+*.pem
+*.key
+runtime-paths.json
+petitmaker-design/
+reference-library/
+
+# Test / editor / OS noise
+test-results/
+playwright-report/
+.DS_Store
+Thumbs.db
