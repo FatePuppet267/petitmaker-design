@@ -36,6 +36,7 @@
                 - pm_start_work
                 - pm_edit_authorization
                 - pm_project_lifecycle
+                - pm_rollback_to_concept
                 - pm_status
                 - pm_propose_concept
                 - pm_check_concept

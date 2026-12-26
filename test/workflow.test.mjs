@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { WorkflowEngine, finalIssues, queryCatalog, writePreviewCapture, sha256FileForPlugin, terrainCapacity } from '../lib/workflow-engine.mjs';
+import { WorkflowEngine, finalIssues, queryCatalog, writePreviewCapture, sha256FileForPlugin, terrainCapacity, groundSurfaceCapacity, highlandLegendText, regionalFocusForState } from '../lib/workflow-engine.mjs';
 import { renderAreaAuditPreview } from '../lib/area-audit-render.mjs';
-import { looksLikeLoadingFrame, regionalPanTarget } from '../lib/preview-browser.mjs';
+import { looksLikeLoadingFrame, regionalPanTarget, regionalZoomSteps, repairDialogGuidance } from '../lib/preview-browser.mjs';
 
 const PLAN = `title: 插件验收小花园
 theme: 插件验收测试
@@ -397,6 +397,15 @@ test('blank loading-frame screenshots are rejected while a real rendered 3D over
   assert.equal(looksLikeLoadingFrame(realOverview), false, 'a real textured official-site 3D screenshot passes');
 });
 
+test('official repair dialog adds actionable path/slope troubleshooting without inventing object identities', () => {
+  const g = repairDialogGuidance('修复地图 这张地图有些地方不符合当前版本的建造规则，需要先修复。自动修复 移动 2 个 手动修复 待放置 2 个');
+  assert.ok(g.includes('移动 2 个') && g.includes('待放置 2 个'));
+  assert.ok(g.includes('路径/道路/桥是否经过高低差变化的格子'));
+  assert.ok(g.includes('不要只移动花朵'));
+  assert.ok(g.includes('本地预检通过不等于线上一定可放置'));
+  assert.equal(repairDialogGuidance('导入失败：文件不是有效的 JSON'), '');
+});
+
 test('changes_required cannot be flipped to accepted without changing the candidate', (t) => {
   const { engine, dir } = makeEngine(t);
   openTestProject(engine);
@@ -571,6 +580,79 @@ test('regional pan calibration centers both bottom-left and top-right projects i
   const tr=regionalPanTarget(155.5,31.5,169,140);assert.deepEqual(tr,{sx:708,sy:440,ex:330,ey:638});
   const center=regionalPanTarget(84.5,70,169,140);assert.deepEqual(center,{sx:708,sy:440,ex:708,ey:440});
   for(const p of [regionalPanTarget(-50,500,169,140),regionalPanTarget(999,999,169,140)]){assert.equal(p.ex>=0&&p.ex<=1416,true);assert.equal(p.ey>=0&&p.ey<=861,true);}
+});
+
+test('regional zoom adapts to large selections and reduces magnification for highland relief',()=>{
+  const flatLarge={width:169,height:140,selectionWidth:57,selectionHeight:50,relief:0};
+  const highlandLarge={width:169,height:140,selectionWidth:58,selectionHeight:54,relief:8};
+  assert.equal(regionalZoomSteps(flatLarge),3,'57x50 flat selection uses calibrated 3-click fit');
+  assert.equal(regionalZoomSteps(highlandLarge),2,'58x54 highland selection must back off further');
+  const medium={width:169,height:140,selectionWidth:50,selectionHeight:45};
+  assert.ok(regionalZoomSteps({...medium,relief:8})<regionalZoomSteps({...medium,relief:0}),'relief reserves extra margin on a borderline selection');
+  const smallFlat={width:169,height:140,selectionWidth:20,selectionHeight:20,relief:0};
+  assert.ok(regionalZoomSteps(smallFlat)>regionalZoomSteps(flatLarge),'small selection can still zoom closer');
+  assert.equal(regionalZoomSteps({width:169,height:140,selectionWidth:169,selectionHeight:140,relief:0}),0,'whole map never zooms beyond overview');
+  for(const f of [flatLarge,highlandLarge,smallFlat,{width:169,height:140,selectionWidth:58,selectionHeight:54,relief:99},{width:169,height:140}]){const n=regionalZoomSteps(f);assert.ok(Number.isInteger(n)&&n>=0&&n<=7);}
+});
+
+test('regional focus carries selected rectangle size and elevation relief for both preview tools',()=>{
+  const tokens=Array(12).fill('t1:1');tokens[1*4+1]='t1:8'; // 4x3 work base; (1,1) is inside the selected area and has elevation 8
+  const f=regionalFocusForState({id:'project-test',area:{x1:0,y1:0,x2:2,y2:1},workBase:{width:4,height:3,tokens}});
+  assert.deepEqual(f,{projectId:'project-test',centerX:1,centerY:0.5,width:4,height:3,selectionWidth:3,selectionHeight:2,relief:7});
+  assert.equal(regionalFocusForState({area:{x1:0,y1:0,x2:0,y2:0}}),null);
+  const index=fs.readFileSync(new URL('../index.js',import.meta.url),'utf8');
+  assert.ok(index.includes('regionalFocus = regionalFocusForState(st);'));
+  assert.ok(index.includes('regionalFocus: regionalFocusForState({ ...state, id: prepared.projectId }),'));
+});
+
+test('rollback to concept needs explicit retention choice, restores original base, and invalidates all old construction state',t=>{
+  const {dir,engine}=makeEngine(t);const id='rollback-keep';openTestProject(engine,id);
+  const originalBase=JSON.stringify(engine.load(id).base);
+  assert.equal(engine.submitTile(id,'T1',REPLIES.T1).ok,true);
+  assert.equal(engine.submitTile(id,'T2',REPLIES.T2).ok,true);
+  const before=engine.load(id);assert.notEqual(JSON.stringify(before.workBase),originalBase,'construction must actually have changed working base');
+  assert.throws(()=>engine.rollbackToConcept(id,{confirmed:false,retainCurrent:true}),e=>e.code==='E_ROLLBACK_CONFIRM_REQUIRED');
+  assert.throws(()=>engine.rollbackToConcept(id,{confirmed:true}),e=>e.code==='E_ROLLBACK_RETAIN_CHOICE_REQUIRED');
+  assert.deepEqual(engine.load(id).workBase,before.workBase,'failed preconditions never mutate');
+  const r=engine.rollbackToConcept(id,{confirmed:true,retainCurrent:true,note:'用户不满意，重新做概念'});
+  assert.equal(r.ok,true);assert.equal(r.rolledBackTo,'concept');assert.equal(r.baseRestored,true);assert.equal(r.retainedCurrent.retained,true);
+  const kept=r.retainedCurrent;for(const p of [kept.directory,kept.manifestPath,kept.stateSnapshotPath,kept.mapSnapshotPath])assert.equal(fs.existsSync(p),true);
+  assert.equal(path.dirname(kept.directory),path.join(dir,'rollback-snapshots',id));
+  const snap=JSON.parse(fs.readFileSync(kept.stateSnapshotPath,'utf8'));assert.equal(snap.phase,before.phase);assert.equal(snap.tiles.filter(x=>x.status==='ok').length,2);assert.deepEqual(snap.workBase,before.workBase);
+  const snapMap=JSON.parse(fs.readFileSync(kept.mapSnapshotPath,'utf8'));assert.equal(snapMap.format,'petitmaker.map');assert.ok(snapMap.objects.length>=2);
+  const after=engine.load(id);
+  assert.equal(after.phase,'concept');assert.equal(after.concept,null);assert.equal(after.plan,null);assert.equal(after.planApproval,null);assert.deepEqual(after.tiles,[]);assert.equal(after.final,null);assert.equal(after.review,null);assert.deepEqual(after.reviewHistory,[]);assert.equal(after.finalized,null);assert.equal(after.userReview,null);assert.deepEqual(after.stageChecks,[]);assert.equal(after.stagePreviewFailure,null);assert.equal(after.revisionScope,null);assert.deepEqual(after.revisionHistory,[]);assert.equal(after.library,null);assert.equal(after.libraryDecision,null);
+  assert.deepEqual(after.base,before.base);assert.deepEqual(after.workBase,after.base,'workBase must equal untouched pre-design base, not old modified workBase');
+  assert.equal(JSON.stringify(after.base),originalBase);
+  assert.equal(after.rollbackHistory.length,1);assert.equal(after.rollbackHistory[0].previousPhase,before.phase);assert.equal(after.rollbackHistory[0].retainedCurrent,true);
+  assert.equal(engine.status(id).rollbackHistory.length,1);
+  assert.throws(()=>engine.submitTile(id,'T1',REPLIES.T1),/还没有总平面|尚未获得用户确认/,'old plan/tiles cannot be reused after rollback');
+  const fresh=engine.proposeConcept(id,CONCEPT,{render:false});assert.equal(fresh.ok,true);assert.equal(fresh.phase,'concept-review');assert.equal(fresh.concept.approved,false);
+});
+
+test('rollback without retention records explicit discard and creates no user snapshot; index tool requires intent plus keep/discard choice',t=>{
+  const {dir,engine}=makeEngine(t);const id='rollback-discard';openTestProject(engine,id);assert.equal(engine.submitTile(id,'T1',REPLIES.T1).ok,true);
+  const r=engine.rollbackToConcept(id,{confirmed:true,retainCurrent:false,note:'用户明确不保留'});assert.equal(r.ok,true);assert.deepEqual(r.retainedCurrent,{retained:false});assert.equal(fs.existsSync(path.join(dir,'rollback-snapshots')),false);
+  assert.equal(engine.status(id).rollbackHistory.at(-1).retainedCurrent,false);
+  const after=engine.load(id);assert.equal(after.workBase.tokens.every((x,i)=>x===after.base.tokens[i]),true);
+  const index=fs.readFileSync(new URL('../index.js',import.meta.url),'utf8');assert.ok(index.includes("name: 'pm_rollback_to_concept'"));assert.ok(index.includes('call pm_rollback_to_concept({projectId,confirmed:true'));assert.ok(fs.readFileSync(new URL('../cordis.patch.yml',import.meta.url),'utf8').includes('- pm_rollback_to_concept'));
+  assert.ok(index.includes('explicitKeep') && index.includes('explicitDiscard'));
+});
+
+test('groundSurfaceCapacity counts highland grass terraces as usable surfaces and excludes water, empty and non-zone2',()=>{
+  const base={width:5,height:2,zones:[2,2,2,2,2,2,1,2,2,2],tokens:['t1:1','t1:7','t1:7','t1:8','t1:0','t2:0','t1:1','t2:8',null,'t0:0']};
+  const c=groundSurfaceCapacity(base,{x1:0,y1:0,x2:4,y2:1});
+  assert.equal(c.totalCells,10);assert.equal(c.groundCells,6,'row1: t1:1,t1:7,t1:7,t1:8,t1:0, t0:0 are ground; water/null/sand not');
+  assert.equal(c.waterCells,2);assert.equal(c.emptyCells,1);assert.equal(c.blockedZoneCells,1);assert.equal(c.unavailableCells,4);assert.equal(c.elevatedGroundCells,5);assert.equal(c.groundPercent,60);assert.deepEqual(c.byElevation,{'0':2,'1':1,'7':2,'8':1});
+  const legend=highlandLegendText();assert.match(legend,/数字1–8＝草地\/高台的高程（不是不可建山体）/);assert.match(legend,/同高程连续格可摆/);assert.match(legend,/字母a–j＝水域/);
+});
+
+test('plan and tile prompts explicitly refute only-digit-1-flat misconception and include surface counts',t=>{
+  const {engine}=makeEngine(t);const id='highland-guidance';openTestProject(engine,id);const st=engine.load(id);
+  const planPrompt=engine.planTask(id).prompt;assert.match(planPrompt,/数字1–8是草地台面高程/);assert.match(planPrompt,/不要把高台当作不可摆陡坡/);assert.match(planPrompt,/实际可摆单格的地表/);assert.match(planPrompt,/按高程：/);
+  assert.doesNotMatch(planPrompt,/山体等不可建地形不能算作可摆/);
+  const tile=engine.tileTask(id,'T1');assert.match(tile.prompt,/本块地表统计/);assert.match(tile.prompt,/数字1–8＝草地\/高台的高程（不是不可建山体）/);assert.match(tile.prompt,/不是只有"1"或"\."才能放/);assert.match(tile.prompt,/全部同一数字或全"\."/);
+  const index=fs.readFileSync(new URL('../index.js',import.meta.url),'utf8');assert.ok(!index.includes('the design is FLAT-ONLY'));assert.ok(index.includes('Existing highland terraces shown as digits 1–8 are not all forbidden'));assert.ok(index.includes('Never end a turn with a progress-only message'));assert.ok(index.includes('continuationRequired: true'));
 });
 
 test('advise_only blocks every map-edit gate but still allows a plan suggestion; explicit grant unlocks construction',t=>{

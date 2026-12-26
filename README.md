@@ -2,7 +2,7 @@
 
 > 中文说明在前，English below.
 >
-> 一款在 DeepSeek Harness（DSH）里陪你做花园地图的社区插件。它不是《星布谷地》或 DSH 的官方产品。当前是 **0.6.0-dev 开发预览版**，功能和文案仍可能调整。
+> 一款在 DeepSeek Harness（DSH）里陪你做花园地图的社区插件。它不是《星布谷地》或 DSH 的官方产品。当前是 **0.6.0-dev.1 开发预览版**，功能和文案仍可能调整。
 
 ## 重要声明：AI 生成代码与使用风险
 
@@ -17,6 +17,7 @@
 - **先看概念图**：模型会先画出各区的布局、大小关系、风格和主要路线；你觉得不对可以要求重画。
 - **按确认的方向施工**：可以只在已确认的方案和范围内自动布置，越出范围会被宿主拦下。
 - **看真实成图**：生成官方站点里的真实 3D 画面，以及带橙色边界的范围核对图，方便你判断有没有越界。
+- **不满意可整体重来**：已开始施工后，经你明确确认可退回概念阶段，并一起恢复改图前的底图；回退前会询问是否留存当前已改版本的可恢复快照，旧审批和旧施工不会沿用。
 - **由你决定是否保存**：模型自检通过不等于你满意；最终验收、保存为新地图、覆盖或丢弃，都由你明确决定。
 
 ## 三种合作方式
@@ -108,7 +109,7 @@ Get-ChildItem test -Filter *.test.mjs | ForEach-Object { node $_.FullName; if ($
 
 > English section follows the Chinese section above.
 
-A community plugin for **DeepSeek Harness (DSH)** that helps you design a garden map with a conversational assistant. It is **not** an official product of 星布谷地 / PetitMaker or DSH. This is a **0.6.0-dev developer preview**; behavior and wording may still change.
+A community plugin for **DeepSeek Harness (DSH)** that helps you design a garden map with a conversational assistant. It is **not** an official product of 星布谷地 / PetitMaker or DSH. This is a **0.6.0-dev.1 developer preview**; behavior and wording may still change.
 
 ## Important notice: AI-generated code and risk
 
