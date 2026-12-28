@@ -639,12 +639,20 @@ test('rollback without retention records explicit discard and creates no user sn
   assert.ok(index.includes('explicitKeep') && index.includes('explicitDiscard'));
 });
 
-test('groundSurfaceCapacity counts highland grass terraces as usable surfaces and excludes water, empty and non-zone2',()=>{
+test('groundSurfaceCapacity counts both lowland null tokens and highland grass terraces as usable surfaces and excludes only water and non-zone2',()=>{
   const base={width:5,height:2,zones:[2,2,2,2,2,2,1,2,2,2],tokens:['t1:1','t1:7','t1:7','t1:8','t1:0','t2:0','t1:1','t2:8',null,'t0:0']};
   const c=groundSurfaceCapacity(base,{x1:0,y1:0,x2:4,y2:1});
-  assert.equal(c.totalCells,10);assert.equal(c.groundCells,6,'row1: t1:1,t1:7,t1:7,t1:8,t1:0, t0:0 are ground; water/null/sand not');
-  assert.equal(c.waterCells,2);assert.equal(c.emptyCells,1);assert.equal(c.blockedZoneCells,1);assert.equal(c.unavailableCells,4);assert.equal(c.elevatedGroundCells,5);assert.equal(c.groundPercent,60);assert.deepEqual(c.byElevation,{'0':2,'1':1,'7':2,'8':1});
-  const legend=highlandLegendText();assert.match(legend,/数字1–8＝草地\/高台的高程（不是不可建山体）/);assert.match(legend,/同高程连续格可摆/);assert.match(legend,/字母a–j＝水域/);
+  assert.equal(c.totalCells,10);assert.equal(c.groundCells,7,'typed grass cells plus null lowland (.) are ground; only water and the non-zone2 cell are unavailable');
+  assert.equal(c.waterCells,2);assert.equal(c.emptyCells,0);assert.equal(c.blockedZoneCells,1);assert.equal(c.unavailableCells,3);assert.equal(c.elevatedGroundCells,5);assert.equal(c.flatGroundCells,1);assert.equal(c.groundPercent,70);assert.deepEqual(c.byElevation,{'0':3,'1':1,'7':2,'8':1});
+  const legend=highlandLegendText();assert.match(legend,/数字1–8＝草地\/高台的高程（不是不可建山体）/);assert.match(legend,/同高程连续格可摆/);assert.match(legend,/字母a–j＝水域/);assert.match(legend,/内部 null\/低地 token，高程0，可摆普通物件/);
+});
+
+test('regression: null-rich real lowland shape must not be reported as 7.6% usable (2968 cells → 2664 usable, 89.8%)',()=>{
+  const tokens=Array(2968).fill(null);for(let i=0;i<151;i++)tokens[i]='t1:1';for(let i=151;i<226;i++)tokens[i]='t0:0:S3SS';for(let i=226;i<452;i++)tokens[i]='t2:0';for(let i=452;i<529;i++)tokens[i]='t2:0:S3SS';
+  const zones=Array(2968).fill(2);zones[2967]=1; // the one non-deployable cell in the real selection
+  const base={width:2968,height:1,zones,tokens};
+  const c=groundSurfaceCapacity(base,{x1:0,y1:0,x2:2967,y2:0});
+  assert.equal(c.totalCells,2968);assert.equal(c.groundCells,2664);assert.equal(c.groundPercent,89.8);assert.equal(c.waterCells,303);assert.equal(c.blockedZoneCells,1);assert.equal(c.flatGroundCells,2438);assert.equal(c.unavailableCells,304);
 });
 
 test('plan and tile prompts explicitly refute only-digit-1-flat misconception and include surface counts',t=>{

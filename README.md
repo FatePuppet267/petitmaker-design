@@ -2,7 +2,7 @@
 
 > 中文说明在前，English below.
 >
-> 一款在 DeepSeek Harness（DSH）里陪你做花园地图的社区插件。它不是《星布谷地》或 DSH 的官方产品。当前是 **0.6.0-dev.2 开发预览版**，功能和文案仍可能调整。
+> 一款在 DeepSeek Harness（DSH）里陪你做花园地图的社区插件。它不是《星布谷地》或 DSH 的官方产品。当前是 **0.6.0-dev.3 开发预览版**，功能和文案仍可能调整。
 
 ## 重要声明：AI 生成代码与使用风险
 
@@ -109,7 +109,7 @@ Get-ChildItem test -Filter *.test.mjs | ForEach-Object { node $_.FullName; if ($
 
 > English section follows the Chinese section above.
 
-A community plugin for **DeepSeek Harness (DSH)** that helps you design a garden map with a conversational assistant. It is **not** an official product of 星布谷地 / PetitMaker or DSH. This is a **0.6.0-dev.2 developer preview**; behavior and wording may still change.
+A community plugin for **DeepSeek Harness (DSH)** that helps you design a garden map with a conversational assistant. It is **not** an official product of 星布谷地 / PetitMaker or DSH. This is a **0.6.0-dev.3 developer preview**; behavior and wording may still change.
 
 ## Important notice: AI-generated code and risk
 
