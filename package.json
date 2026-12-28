@@ -1,6 +1,6 @@
 {
   "name": "@local/petitmaker-design",
-  "version": "0.6.0-dev.1",
+  "version": "0.6.0-dev.2",
   "private": true,
   "license": "Apache-2.0",
   "repository": {
@@ -12,7 +12,7 @@
     "url": "https://github.com/FatePuppet267/petitmaker-design/issues"
   },
   "engines": {
-    "dsh": "^0.3.0-rc.4"
+    "dsh": "^0.3.0-rc.4 || ^0.4.0-rc.1"
   },
   "description": "A conversational garden-design helper for DeepSeek Harness. Talk through your idea, choose the area on a 2D map, approve a concept, review real 3D previews, and decide yourself whether to save. Community preview; not an official PetitMaker or DSH product.",
   "type": "module",
