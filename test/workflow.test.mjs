@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { WorkflowEngine, finalIssues, queryCatalog, writePreviewCapture, sha256FileForPlugin, terrainCapacity, groundSurfaceCapacity, highlandLegendText, regionalFocusForState } from '../lib/workflow-engine.mjs';
+import { WorkflowEngine, finalIssues, queryCatalog, writePreviewCapture, sha256FileForPlugin, terrainCapacity, groundSurfaceCapacity, highlandLegendText, regionalFocusForState, automaticContinuationReason } from '../lib/workflow-engine.mjs';
 import { renderAreaAuditPreview } from '../lib/area-audit-render.mjs';
 import { looksLikeLoadingFrame, regionalPanTarget, regionalZoomSteps, repairDialogGuidance } from '../lib/preview-browser.mjs';
 
@@ -661,6 +661,36 @@ test('plan and tile prompts explicitly refute only-digit-1-flat misconception an
   assert.doesNotMatch(planPrompt,/山体等不可建地形不能算作可摆/);
   const tile=engine.tileTask(id,'T1');assert.match(tile.prompt,/本块地表统计/);assert.match(tile.prompt,/数字1–8＝草地\/高台的高程（不是不可建山体）/);assert.match(tile.prompt,/不是只有"1"或"\."才能放/);assert.match(tile.prompt,/全部同一数字或全"\."/);
   const index=fs.readFileSync(new URL('../index.js',import.meta.url),'utf8');assert.ok(!index.includes('the design is FLAT-ONLY'));assert.ok(index.includes('Existing highland terraces shown as digits 1–8 are not all forbidden'));assert.ok(index.includes('Never end a turn with a progress-only message'));assert.ok(index.includes('continuationRequired: true'));
+});
+
+test('automatic continuation only triggers in already-authorized mechanical stages and respects stop/status/assistant questions',()=>{
+  const base={authorization:{editLevel:'scoped_auto',saveMode:'explicit_final',grantedAt:'x',note:'ok'},lifecycle:{status:'active'},planApproval:{approved:true},plan:{title:'x'},tiles:[{id:'T1',status:'pending'}],concept:{approved:true}};
+  assert.equal(automaticContinuationReason({...base,phase:'tiles'},{latestUserText:'好的，继续吧',lastAssistantText:'好的，已确认，接下来会开始施工。'}),'finish_approved_tile_work');
+  assert.equal(automaticContinuationReason({...base,phase:'tiles'},{latestUserText:'请开始施工',lastAssistantText:'收到。'}),'finish_approved_tile_work');
+  assert.equal(automaticContinuationReason({...base,phase:'plan',plan:null},{latestUserText:'可以，开始吧',lastAssistantText:'收到。'}),'write_plan_after_concept_approval');
+  assert.equal(automaticContinuationReason({...base,phase:'plan-review',planApproval:{approved:false}},{latestUserText:'好的',lastAssistantText:'收到，已确认。'}),'apply_user_plan_approval');
+  assert.equal(automaticContinuationReason({...base,phase:'reviewed'},{latestUserText:'继续',lastAssistantText:'自检完成。'}),'finish_final_verification');
+  for(const phase of ['concept','concept-review','finalized','closed'])assert.equal(automaticContinuationReason({...base,phase},{latestUserText:'好的，继续',lastAssistantText:'收到。'}),null,'no auto at '+phase);
+  assert.equal(automaticContinuationReason({...base,phase:'tiles'},{latestUserText:'现在进度怎么样？',lastAssistantText:'目前完成一块。'}),null,'status question');
+  assert.equal(automaticContinuationReason({...base,phase:'tiles'},{latestUserText:'先停一下，不要继续',lastAssistantText:'好的。'}),null,'explicit stop');
+  assert.equal(automaticContinuationReason({...base,phase:'tiles'},{latestUserText:'好的继续',lastAssistantText:'要继续吗？'}),null,'assistant question');
+  assert.equal(automaticContinuationReason({...base,phase:'tiles',authorization:{...base.authorization,revokedAt:'now'}},{latestUserText:'继续',lastAssistantText:'收到。'}),null,'revoked');
+  assert.equal(automaticContinuationReason({...base,phase:'tiles',lifecycle:{status:'paused'}},{latestUserText:'继续',lastAssistantText:'收到。'}),null,'paused');
+  assert.equal(automaticContinuationReason({...base,phase:'tiles',planApproval:{approved:false}},{latestUserText:'继续',lastAssistantText:'收到。'}),null,'plan not approved');
+});
+
+test('host turn-stopping hook steers the same turn with a plugin-source reminder and caps repeated nudges',async t=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'pm-auto-cont-'));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  const dataDir=path.join(root,'data'),libraryDir=path.join(root,'maps'),referenceSettingsDir=path.join(root,'settings'),workspaceRoot=path.join(root,'workspace');fs.mkdirSync(workspaceRoot,{recursive:true});
+  const { apply }=await import('../index.js');const eng=new WorkflowEngine(dataDir);eng.open({mapId:'hexia',area:'20,104-51,119',tileSize:16,projectId:'auto-cont-project',theme:'续跑测试',style:'自然'});const s=eng.load('auto-cont-project');s.phase='tiles';s.concept={title:'x',approved:true};s.plan={title:'x',routes:[]};s.planApproval={approved:true,approvedAt:new Date().toISOString()};s.tiles=[{id:'T1',status:'pending',x1:20,y1:104,x2:35,y2:119,zoneId:'Z1',zoneRole:'x'}];eng.save(s);eng.setSessionProject('session-auto-cont','auto-cont-project');
+  const listeners=new Map();const ctx={tools:{register:()=>{}},systemPrompt:{section:()=>{}},effect:()=>{},get:()=>undefined,webServer:{register:()=>()=>{}},on:(name,fn)=>listeners.set(name,fn)};
+  apply(ctx,{dataDir,libraryDir,referenceSettingsDir,workspaceRoot,browserPath:path.join(root,'missing.exe')});const hook=listeners.get('agent/turn-stopping');assert.ok(hook,'turn-stopping hook must be registered');
+  const events=[{type:'user/message',data:{source:{kind:'user'},content:[{type:'text',text:'好的，请继续完成。'}]}},{type:'assistant/message',data:{message:{content:[{type:'text',text:'好的，已确认，已知悉，接下来会开始。'}]}}}];
+  const steered=[];const agent={id:'session-auto-cont',session:{readEvents:async()=>events},steer:async(message)=>{steered.push(message);}};
+  await hook({agent,turn:7,signal:{aborted:false}});assert.equal(steered.length,1);assert.equal(steered[0].source.kind,'petitmaker-design-host-continuation');assert.match(steered[0].content[0].text,/立刻调用下一工具/);assert.match(steered[0].content[0].text,/不是新的用户授权/);
+  for(let i=0;i<10;i++)await hook({agent,turn:7,signal:{aborted:false}});assert.equal(steered.length,8,'per-turn cap must stop possible nudging loops');
+  await hook({agent,turn:8,signal:{aborted:false}});assert.equal(steered.length,9,'new user turn resets cap');
+  const statusEvents=[{type:'user/message',data:{source:{kind:'user'},content:[{type:'text',text:'现在进度怎么样了？'}]}},{type:'assistant/message',data:{message:{content:[{type:'text',text:'目前完成一块。'}]}}}];const statusAgent={...agent,session:{readEvents:async()=>statusEvents},steer:async()=>{throw Error('must not steer status query');}};await hook({agent:statusAgent,turn:9,signal:{aborted:false}});
 });
 
 test('advise_only blocks every map-edit gate but still allows a plan suggestion; explicit grant unlocks construction',t=>{

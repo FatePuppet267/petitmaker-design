@@ -10,7 +10,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { PreviewBrowser } from './lib/preview-browser.mjs';
-import { writePreviewCapture, sha256FileForPlugin, queryCatalog, ensureProjectLifecycleWritable, regionalFocusForState } from './lib/workflow-engine.mjs';
+import { writePreviewCapture, sha256FileForPlugin, queryCatalog, ensureProjectLifecycleWritable, regionalFocusForState, automaticContinuationReason } from './lib/workflow-engine.mjs';
 import { LibraryWorkflow, NEW_MAP_CHOICES } from './lib/library-workflow.mjs';
 import { AreaSelectionStore } from './lib/area-selection.mjs';
 import { registerAreaRoutes } from './lib/area-routes.mjs';
@@ -168,6 +168,46 @@ const referenceExperience = new ReferenceExperienceStore({ file: path.join(refer
   activeCatalogUpdates = catalogUpdates;
   ctx.effect(() => () => { if (activeCatalogUpdates === catalogUpdates) activeCatalogUpdates = null; }, 'petitmaker-design.catalogUpdates');
   ctx.effect(() => () => browser.close(), 'petitmaker-design.previewBrowser');
+
+  // DSH 0.4 host-level continuation guard: when an already-authorized workflow turn is
+  // about to close after a text-only acknowledgement/progress note, steer the SAME turn
+  // once more instead of waiting for the user to repeatedly say "请继续".
+  const MAX_AUTO_CONTINUATIONS = 8;
+  const autoContinuationCounters = new Map();
+  const latestAssistantTextFrom = (events) => {
+    for (let i = events.length - 1; i >= 0; i--) {
+      const event = events[i]; if (event?.type !== 'assistant/message') continue;
+      const blocks = Array.isArray(event.data?.message?.content) ? event.data.message.content : [];
+      const text = blocks.filter((block) => block?.type === 'text' && typeof block.text === 'string').map((block) => block.text).join('\n').trim();
+      if (text) return text;
+    }
+    return '';
+  };
+  if (typeof ctx.on === 'function') {
+    ctx.on('agent/turn-stopping', async ({ agent, turn, signal } = {}) => {
+      try {
+        if (!agent?.id || signal?.aborted || activeBudget > 0) return;
+        const projectId = engine.sessionProjectId(agent.id); if (!projectId) return;
+        const state = engine.load(projectId);
+        let events = []; try { events = await agent.session.readEvents(); } catch { return; }
+        if (!Array.isArray(events)) return;
+        const latestUserText = latestExplicitUserMessageText(events) || '';
+        const lastAssistantText = latestAssistantTextFrom(events);
+        const reason = automaticContinuationReason(state, { latestUserText, lastAssistantText });
+        if (!reason) return;
+        let counter = autoContinuationCounters.get(agent.id);
+        if (!counter || counter.turn !== turn) { counter = { turn, count: 0 }; autoContinuationCounters.set(agent.id, counter); }
+        if (counter.count >= MAX_AUTO_CONTINUATIONS) return;
+        const nextAction = engine.status(projectId).nextAction;
+        counter.count += 1;
+        await agent.steer({
+          content: [{ type: 'text', text: `[PetitMaker 宿主自动续跑 ${counter.count}/${MAX_AUTO_CONTINUATIONS} · ${reason}] 你上一次只发了文字，尚未到达需要用户确认的检查点。不要再回复“好的/收到/已确认/接下来会…”或等待用户催；请立刻调用下一工具并继续到真正的检查点：${nextAction}。本消息是宿主续跑提醒，不是新的用户授权；不得把它当作用户确认/验收/保存的引文。` }],
+          source: { kind: 'petitmaker-design-host-continuation' },
+        });
+      } catch (error) { try { console.error('[petitmaker-design] auto-continuation skipped:', error?.message || error); } catch { /* never block turn close */ } }
+    });
+    ctx.effect(() => () => autoContinuationCounters.clear(), 'petitmaker-design.autoContinuation');
+  }
 
   ctx.systemPrompt.section({
     name: 'petitmaker-design:workflow',
