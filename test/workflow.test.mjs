@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { WorkflowEngine, finalIssues, queryCatalog, writePreviewCapture, sha256FileForPlugin, terrainCapacity, groundSurfaceCapacity, highlandLegendText, regionalFocusForState, automaticContinuationReason } from '../lib/workflow-engine.mjs';
+import { WorkflowEngine, finalIssues, queryCatalog, writePreviewCapture, sha256FileForPlugin, terrainCapacity, groundSurfaceCapacity, highlandLegendText, regionalFocusForState, automaticContinuationReason, placementSurvey, placementSurveyText, roadCrossingGuideText, aestheticGuardrailText } from '../lib/workflow-engine.mjs';
 import { renderAreaAuditPreview } from '../lib/area-audit-render.mjs';
 import { looksLikeLoadingFrame, regionalPanTarget, regionalZoomSteps, repairDialogGuidance } from '../lib/preview-browser.mjs';
 
@@ -661,6 +661,18 @@ test('plan and tile prompts explicitly refute only-digit-1-flat misconception an
   assert.doesNotMatch(planPrompt,/山体等不可建地形不能算作可摆/);
   const tile=engine.tileTask(id,'T1');assert.match(tile.prompt,/本块地表统计/);assert.match(tile.prompt,/数字1–8＝草地\/高台的高程（不是不可建山体）/);assert.match(tile.prompt,/不是只有"1"或"\."才能放/);assert.match(tile.prompt,/全部同一数字或全"\."/);
   const index=fs.readFileSync(new URL('../index.js',import.meta.url),'utf8');assert.ok(!index.includes('the design is FLAT-ONLY'));assert.ok(index.includes('Existing highland terraces shown as digits 1–8 are not all forbidden'));assert.ok(index.includes('Never end a turn with a progress-only message'));assert.ok(index.includes('continuationRequired: true'));
+});
+
+test('placementSurvey finds contiguous equal-terrain regions before tiling and prompts carry compact design/road guards',(t)=>{
+  const base={width:3,height:3,zones:Array(9).fill(2),tokens:[null,null,'t1:1','t2:0',null,'t1:1','t1:2','t1:2','t1:2']};
+  const s=placementSurvey(base,{x1:0,y1:0,x2:2,y2:2});
+  assert.equal(s.totalCells,9);assert.equal(s.groundCells,8);assert.equal(s.regionCount,3);
+  assert.deepEqual(s.regions.map((r)=>[r.terrain,r.cells,r.x1,r.y1,r.x2,r.y2]),[['.',3,0,0,1,1],['t1:2',3,0,2,2,2],['t1:1',2,2,0,2,1]]);
+  assert.match(placementSurveyText(s),/可布置区域勘察/);assert.match(placementSurveyText(s),/\.@0,0-1,1:3格/);
+  assert.match(roadCrossingGuideText(),/waterSpan/);assert.match(roadCrossingGuideText(),/heightDrop:1/);assert.match(roadCrossingGuideText(),/差1层/);assert.match(aestheticGuardrailText(),/主焦景/);
+  const {engine}=makeEngine(t);const id='survey-guidance';openTestProject(engine,id);
+  const planPrompt=engine.planTask(id).prompt;assert.match(planPrompt,/可布置区域勘察/);assert.match(planPrompt,/bridge-flora|waterSpan/);assert.match(planPrompt,/审美基础护栏/);assert.match(planPrompt,/主色约六成/);
+  const tile=engine.tileTask(id,'T1');assert.match(tile.prompt,/可布置区域勘察/);assert.match(tile.prompt,/审美基础护栏/);assert.match(tile.prompt,/道路跨越水\/断崖/);
 });
 
 test('automatic continuation only triggers in already-authorized mechanical stages and respects stop/status/assistant questions',()=>{
