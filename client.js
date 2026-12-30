@@ -205,7 +205,7 @@ window.__ModuleLoader__.load({
             await postChoice(sessionId, pending.id, areaText, tileSize);
             const message = pending.purpose === 'revision'
               ? `【同项目修订选区已确认】purpose=revision，projectId=${pending.projectId}，selectionId=${pending.id}，修订范围：${areaText}。底图是当前修改后的地图；这是原任务的局部返工，不是新任务。请调用 pm_status({action:"revision_plan",projectId:"${pending.projectId}",selectionId:"${pending.id}"}) 获取要重做的tileIds；不要调用 pm_start_work，不要重新询问范围或让用户输入坐标。修订提交后仍须重走全部门禁、真实3D与用户验收。`
-              : `【2D选区已确认】selectionId=${pending.id}。用户在可勾画的 2D 地图上确认了设计范围：${areaText}，分块大小：${tileSize}（约 ${tiles} 块）。请调用 pm_start_work，并传入 selectionId=${pending.id} 以及之前已商定的底图来源、theme、style、extra；不要重新询问范围或让用户输入坐标。`;
+              : `【2D选区已确认】selectionId=${pending.id}。用户在可勾画的 2D 地图上确认了设计范围：${areaText}，分块尺寸上限：${tileSize}（约 ${tiles} 块；实际切线由插件按可布置区域自适应）。请调用 pm_start_work，并传入 selectionId=${pending.id} 以及之前已商定的底图来源、theme、style、extra；不要重新询问范围或让用户输入坐标。`;
             await sendSelectionMessage(ctx, sessionId, message);
             setSentId(pending.id);
           } catch (e) {
@@ -231,7 +231,7 @@ window.__ModuleLoader__.load({
             h('button', { type: 'button', style: buttonStyle, onClick: () => setCollapsed(!collapsed) }, collapsed ? '展开地图' : '收起地图'),
           ),
           collapsed ? null : h(React.Fragment, null,
-            h('p', { style: { ...small, margin: '8px 0' } }, pending.purpose === 'revision' ? `当前仅显示合法修订范围及周围缓冲，绿色边框内可框选${pending.lastModifiedArea ? '；上次修改范围 ' + pending.lastModifiedArea : ''}。底图是当前修改后的地图。` : '在地图上按住并拖动，框出要设计的一块矩形；不需要输入坐标。选区会按下方分块大小计算工程量。'),
+              h('p', { style: { ...small, margin: '8px 0' } }, pending.purpose === 'revision' ? `当前仅显示合法修订范围及周围缓冲，绿色边框内可框选${pending.lastModifiedArea ? '；上次修改范围 ' + pending.lastModifiedArea : ''}。底图是当前修改后的地图。` : '在地图上按住并拖动，框出要设计的一块矩形；不需要输入坐标。选区会按下方单块上限估算块数，切线将在规划前按可布置区域自适应。'),
             map
               ? h('canvas', {
                 ref: canvasRef, 'aria-label': '可拖动选择设计范围的 2D 地图',
@@ -242,11 +242,11 @@ window.__ModuleLoader__.load({
             h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginTop: 8 } },
               h('button', { type: 'button', style: buttonStyle, onClick: () => setSelection(pending.allowedArea ? parseArea(pending.allowedArea) : { x1: 0, y1: 0, x2: pending.width - 1, y2: pending.height - 1 }) }, pending.purpose === 'revision' ? '全部合法修订范围' : '整张地图'),
               h('button', { type: 'button', style: buttonStyle, onClick: () => setSelection(null) }, '清除选区'),
-              h('label', { style: { ...small, display: 'inline-flex', alignItems: 'center', gap: 4 } }, '分块大小 ',
+              h('label', { style: { ...small, display: 'inline-flex', alignItems: 'center', gap: 4 } }, '单块上限 ',
                 h('select', {
                   value: tileSize, disabled: sending || pending.purpose === 'revision', style: { ...buttonStyle, padding: '3px 5px' },
                   onChange: (e) => setTileSize(Number(e.target.value)),
-                }, [16, 24, 32, 48, 64].map((size) => h('option', { key: size, value: size }, `${size} 格/块`))),
+              }, [16, 24, 32, 48, 64].map((size) => h('option', { key: size, value: size }, `${size} 格以内`))),
               ),
               h('span', { style: { flex: '1 1 auto' } }),
               h('button', {
@@ -255,7 +255,7 @@ window.__ModuleLoader__.load({
                 onClick: confirm,
               }, sending ? '正在发送…' : '确认选区并继续'),
             ),
-            rect ? h('div', { style: { ...small, marginTop: 6 } }, `已选 ${rect.x2 - rect.x1 + 1}×${rect.y2 - rect.y1 + 1} 格 → 将分成 ${cols}×${rows}=${tiles} 块（每块 ${tileSize}×${tileSize}）`) : h('div', { style: { ...small, marginTop: 6 } }, '尚未选择范围。'),
+            rect ? h('div', { style: { ...small, marginTop: 6 } }, `已选 ${rect.x2 - rect.x1 + 1}×${rect.y2 - rect.y1 + 1} 格 → 将分成 ${cols}×${rows}=${tiles} 块（按可布置区域自适应切线，每块最大 ${tileSize}×${tileSize}）`) : h('div', { style: { ...small, marginTop: 6 } }, '尚未选择范围。'),
             error ? h('div', { role: 'alert', style: { fontSize: 12, color: '#c34040', marginTop: 6 } }, error) : null,
             h('div', { style: { ...small, marginTop: 6 } }, '图例：蓝色=海/水，沙黄=沙滩，绿色=草地，棕灰=地形或地标。选区仅用于确定设计范围，不会立即改动地图。'),
           ),

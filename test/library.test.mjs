@@ -40,7 +40,7 @@ const REPLIES = {
 };
 const PNG_1X1 = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9Z6YQAAAAASUVORK5CYII=', 'base64');
 const BLANK = 'E:/workshop/petitmaker-design-plugin/engine/data/blank-hexia.json';
-const START = { area: '20,104-51,123', tileSize: 16, theme: '本地地图库测试', style: '自然', extra: '每块都要实际改地形。', editLevel: 'scoped_auto', saveMode: 'explicit_final', authorizationNote: 'library fixture user choice' };
+const START = { area: '20,104-51,123', tileSize: 16, theme: '本地地图库测试', style: '自然', extra: '每块都要实际改地形。', layoutMode: 'fixed', editLevel: 'scoped_auto', saveMode: 'explicit_final', authorizationNote: 'library fixture user choice' };
 const CONCEPT = {
   title: '本地地图库测试 · 概念图', theme: '春日花园', style: '自然',
   zones: [
@@ -104,6 +104,17 @@ test('non-resume startWork requires explicit editLevel/saveMode and persists the
   assert.equal(opened.authorization.grantedBy, 'user-recorded');
   assert.match(opened.nextAction, /concept/i);
   assert.equal(fs.existsSync(path.join(dataDir, 'projects', opened.projectId, 'state.json')), true);
+});
+
+test('normal startWork adopts the placement-aware layout while fixed mode stays an internal compatibility choice', async (t) => {
+  const { wf } = setup(t);
+  const adaptive = await wf.startWork({ choice: 'new', newMapId: 'blank-hexia', ...START, layoutMode: undefined });
+  const state = wf.engine.load(adaptive.projectId);
+  assert.equal(state.tileLayout.algorithm,'usable-connectivity-bands');
+  assert.ok(state.tileLayout.rects.every((tile)=>tile.x2-tile.x1+1<=16&&tile.y2-tile.y1+1<=16));
+  const { wf: fixedWf } = setup(t);
+  const fixed = await fixedWf.startWork({ choice: 'new', newMapId: 'blank-hexia', ...START });
+  assert.equal(fixedWf.engine.load(fixed.projectId).tileLayout,null);
 });
 
 test('saveMode never rejects overwrite/save_as after user acceptance but still allows discard', async (t) => {

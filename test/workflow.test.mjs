@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { WorkflowEngine, finalIssues, queryCatalog, writePreviewCapture, sha256FileForPlugin, terrainCapacity, groundSurfaceCapacity, highlandLegendText, regionalFocusForState, automaticContinuationReason, placementSurvey, placementSurveyText, roadCrossingGuideText, aestheticGuardrailText } from '../lib/workflow-engine.mjs';
+import { WorkflowEngine, finalIssues, queryCatalog, writePreviewCapture, sha256FileForPlugin, terrainCapacity, groundSurfaceCapacity, highlandLegendText, regionalFocusForState, automaticContinuationReason, placementSurvey, placementSurveyText, roadCrossingGuideText, aestheticGuardrailText, adaptiveTileLayout, buildTileGrid } from '../lib/workflow-engine.mjs';
 import { renderAreaAuditPreview } from '../lib/area-audit-render.mjs';
 import { looksLikeLoadingFrame, regionalPanTarget, regionalZoomSteps, repairDialogGuidance } from '../lib/preview-browser.mjs';
 
@@ -92,7 +92,7 @@ function approveTestConcept(engine, id) {
   assert.equal(approved.phase, 'plan');
 }
 function openTestProject(engine, id = 'test', authorization = null) {
-  engine.open({ mapId: 'hexia', area: '20,104-51,123', tileSize: 16, projectId: id, theme: '测试', style: '自然', extra: '全部地块都要做实际地形改造。', ...(authorization ? { editAuthorization: authorization } : {}) });
+  engine.open({ mapId: 'hexia', area: '20,104-51,123', tileSize: 16, projectId: id, theme: '测试', style: '自然', extra: '全部地块都要做实际地形改造。', layoutMode: 'fixed', ...(authorization ? { editAuthorization: authorization } : {}) });
   approveTestConcept(engine, id);
   const planResult = engine.submitPlan(id, PLAN);
   assert.equal(planResult.ok, true, JSON.stringify(planResult.errors));
@@ -428,7 +428,7 @@ test('changes_required cannot be flipped to accepted without changing the candid
 
 test('new tile object ids avoid ids already present in the imported base', (t) => {
   const { engine } = makeEngine(t);
-  engine.open({ mapId: 'hexia', area: '20,104-51,123', tileSize: 16, projectId: 'ids' });
+  engine.open({ mapId: 'hexia', area: '20,104-51,123', tileSize: 16, projectId: 'ids', layoutMode: 'fixed' });
   const seeded = engine.load('ids');
   seeded.base.objects.push({ id: 'big-T1-1', catalogId: 'flower-daisy', x: 100, y: 108, rotation: 0, elevation: 0 });
   engine.save(seeded);
@@ -673,6 +673,48 @@ test('placementSurvey finds contiguous equal-terrain regions before tiling and p
   const {engine}=makeEngine(t);const id='survey-guidance';openTestProject(engine,id);
   const planPrompt=engine.planTask(id).prompt;assert.match(planPrompt,/可布置区域勘察/);assert.match(planPrompt,/bridge-flora|waterSpan/);assert.match(planPrompt,/审美基础护栏/);assert.match(planPrompt,/主色约六成/);
   const tile=engine.tileTask(id,'T1');assert.match(tile.prompt,/可布置区域勘察/);assert.match(tile.prompt,/审美基础护栏/);assert.match(tile.prompt,/道路跨越水\/断崖/);
+});
+
+test('adaptive layout balances usable cells, respects the tileSize cap, and falls back without usable ground',()=>{
+  const base={width:10,height:6,zones:Array(60).fill(2),tokens:Array(60).fill(null)};
+  const area={x1:0,y1:0,x2:9,y2:5};
+  const layout=adaptiveTileLayout(base,area,6);
+  assert.equal(layout.algorithm,'usable-connectivity-bands');
+  assert.deepEqual(layout.rowBands,[0,6]);
+  assert.deepEqual(layout.colBands,[0,5,10], '10 columns with cap 6 split 5/5 instead of the mechanical 6/4');
+  const tiles=buildTileGrid(area,6,null,layout);
+  assert.deepEqual(tiles.map((tile)=>[tile.id,tile.x1,tile.y1,tile.x2,tile.y2]),[['T1',0,0,4,5],['T2',5,0,9,5]]);
+  assert.ok(tiles.every((tile)=>tile.x2-tile.x1+1<=6&&tile.y2-tile.y1+1<=6));
+  assert.equal(tiles[0].x2+1,tiles[1].x1,'tiles remain adjacent and cover the whole selection');
+  const water={width:4,height:4,zones:Array(16).fill(2),tokens:Array(16).fill('t2:0')};
+  assert.equal(adaptiveTileLayout(water,{x1:0,y1:0,x2:3,y2:3},2).algorithm,'fixed-no-usable-ground');
+});
+
+test('new projects use one adaptive layout across concept preview, plan prompt, plan validation and tile construction',(t)=>{
+  const {engine}=makeEngine(t);const id='adaptive-flow';
+  engine.open({mapId:'hexia',area:'20,104-51,123',tileSize:16,projectId:id,theme:'测试',style:'自然',extra:'全部地块都要做实际地形改造。'});
+  const layout=engine.load(id).tileLayout;
+  assert.equal(layout.algorithm,'usable-connectivity-bands');
+  assert.deepEqual(layout.rowBands,[0,10,20]);
+  assert.deepEqual(layout.colBands,[0,16,32]);
+  const conceptPreview=engine.proposeConcept(id,CONCEPT,{render:true});
+  assert.equal(conceptPreview.ok,true);
+  const previewSvg=fs.readFileSync(engine.load(id).concept.imagePath.replace(/\.png$/i,'.svg'),'utf8');
+  assert.ok(previewSvg.includes('x="20" y="114" width="16" height="10" fill="none" stroke="#ffffff"'), 'concept preview draws the same adaptive T3 rectangle as construction');
+  assert.equal(engine.approveConcept(id).ok,true);
+  const prompt=engine.planTask(id).prompt;
+  assert.match(prompt,/按可布置区域自适应切线/);
+  assert.match(prompt,/T1: 20,104-35,113/);
+  assert.match(prompt,/T3: 20,114-35,123/);
+  const planned=engine.submitPlan(id,PLAN);
+  assert.equal(planned.ok,true,JSON.stringify(planned.errors));
+  const tiles=engine.load(id).tiles;
+  assert.deepEqual(tiles.map((tile)=>[tile.id,tile.x1,tile.y1,tile.x2,tile.y2]),[['T1',20,104,35,113],['T2',36,104,51,113],['T3',20,114,35,123],['T4',36,114,51,123]]);
+  const task=engine.tileTask(id,'T1');
+  assert.match(task.prompt,/area: 20,104-35,113/);
+  const adapted=REPLIES.T1.replace('area: 20,104-35,119','area: 20,104-35,113');
+  const accepted=engine.submitTile(id,'T1',adapted);
+  assert.equal(accepted.ok,true,JSON.stringify(accepted.errors));
 });
 
 test('automatic continuation only triggers in already-authorized mechanical stages and respects stop/status/assistant questions',()=>{
