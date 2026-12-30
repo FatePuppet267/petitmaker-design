@@ -669,7 +669,7 @@ test('placementSurvey finds contiguous equal-terrain regions before tiling and p
   assert.equal(s.totalCells,9);assert.equal(s.groundCells,8);assert.equal(s.regionCount,3);
   assert.deepEqual(s.regions.map((r)=>[r.terrain,r.cells,r.x1,r.y1,r.x2,r.y2]),[['.',3,0,0,1,1],['t1:2',3,0,2,2,2],['t1:1',2,2,0,2,1]]);
   assert.match(placementSurveyText(s),/可布置区域勘察/);assert.match(placementSurveyText(s),/\.@0,0-1,1:3格/);
-  assert.match(roadCrossingGuideText(),/waterSpan/);assert.match(roadCrossingGuideText(),/heightDrop:1/);assert.match(roadCrossingGuideText(),/差1层/);assert.match(aestheticGuardrailText(),/主焦景/);
+  assert.match(roadCrossingGuideText(),/waterSpan/);assert.match(roadCrossingGuideText(),/heightDrop:1/);assert.match(roadCrossingGuideText(),/差1层/);assert.match(roadCrossingGuideText(),/同一施工块/);assert.match(aestheticGuardrailText(),/主焦景/);
   const {engine}=makeEngine(t);const id='survey-guidance';openTestProject(engine,id);
   const planPrompt=engine.planTask(id).prompt;assert.match(planPrompt,/可布置区域勘察/);assert.match(planPrompt,/bridge-flora|waterSpan/);assert.match(planPrompt,/审美基础护栏/);assert.match(planPrompt,/主色约六成/);
   const tile=engine.tileTask(id,'T1');assert.match(tile.prompt,/可布置区域勘察/);assert.match(tile.prompt,/审美基础护栏/);assert.match(tile.prompt,/道路跨越水\/断崖/);
@@ -679,7 +679,7 @@ test('adaptive layout balances usable cells, respects the tileSize cap, and fall
   const base={width:10,height:6,zones:Array(60).fill(2),tokens:Array(60).fill(null)};
   const area={x1:0,y1:0,x2:9,y2:5};
   const layout=adaptiveTileLayout(base,area,6);
-  assert.equal(layout.algorithm,'usable-connectivity-bands');
+  assert.equal(layout.algorithm,'usable-balanced-bands');
   assert.deepEqual(layout.rowBands,[0,6]);
   assert.deepEqual(layout.colBands,[0,5,10], '10 columns with cap 6 split 5/5 instead of the mechanical 6/4');
   const tiles=buildTileGrid(area,6,null,layout);
@@ -688,13 +688,19 @@ test('adaptive layout balances usable cells, respects the tileSize cap, and fall
   assert.equal(tiles[0].x2+1,tiles[1].x1,'tiles remain adjacent and cover the whole selection');
   const water={width:4,height:4,zones:Array(16).fill(2),tokens:Array(16).fill('t2:0')};
   assert.equal(adaptiveTileLayout(water,{x1:0,y1:0,x2:3,y2:3},2).algorithm,'fixed-no-usable-ground');
+  // A 3-column water seam (x=6..8) is a possible bridge span. The balance cut
+  // must not prefer the free gap and strand col5/col9 on different tiles.
+  const tokens=[];for(let y=0;y<4;y++)for(let x=0;x<12;x++)tokens.push(x>=6&&x<=8?'t2:0':null);
+  const seamBase={width:12,height:4,zones:Array(48).fill(2),tokens};
+  const seamLayout=adaptiveTileLayout(seamBase,{x1:0,y1:0,x2:11,y2:3},7);
+  assert.deepEqual(seamLayout.colBands,[0,5,12],'do not deliberately cut inside a potential bridge gap; keep both bank anchors in one tile');
 });
 
 test('new projects use one adaptive layout across concept preview, plan prompt, plan validation and tile construction',(t)=>{
   const {engine}=makeEngine(t);const id='adaptive-flow';
   engine.open({mapId:'hexia',area:'20,104-51,123',tileSize:16,projectId:id,theme:'测试',style:'自然',extra:'全部地块都要做实际地形改造。'});
   const layout=engine.load(id).tileLayout;
-  assert.equal(layout.algorithm,'usable-connectivity-bands');
+  assert.equal(layout.algorithm,'usable-balanced-bands');
   assert.deepEqual(layout.rowBands,[0,10,20]);
   assert.deepEqual(layout.colBands,[0,16,32]);
   const conceptPreview=engine.proposeConcept(id,CONCEPT,{render:true});
